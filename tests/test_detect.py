@@ -76,3 +76,69 @@ def test_flooding():
     alerts = engine.evaluate(tx)
     rule_ids = [a.rule_id for a in alerts]
     assert "ICS-005" in rule_ids
+
+
+def _frame(fc: int, data: bytes):
+    from forge.protocol.modbus import Frame, MBAPHeader
+
+    return Frame(MBAPHeader(1, 0, len(data) + 2, 1), fc, data)
+
+
+def _write_multiple_registers(address: int, values: list[int]) -> bytes:
+    import struct
+
+    return struct.pack(">HHB", address, len(values), len(values) * 2) + struct.pack(
+        f">{len(values)}H", *values
+    )
+
+
+def _write_multiple_coils(address: int, bits: list[bool]) -> bytes:
+    import struct
+
+    packed = bytearray((len(bits) + 7) // 8)
+    for i, bit in enumerate(bits):
+        if bit:
+            packed[i // 8] |= 1 << (i % 8)
+    return struct.pack(">HHB", address, len(bits), len(packed)) + bytes(packed)
+
+
+def _evaluate(frame, src_ip="10.0.10.99"):
+    monitor = TrafficMonitor(hmi_ip="10.0.10.50")
+    engine = DetectionEngine(monitor, hmi_ip="10.0.10.50")
+    return engine.evaluate(monitor.on_frame(src_ip, 45000, frame))
+
+
+def test_write_multiple_registers_dangerous_setpoint():
+    # FC 0x10 starting at address 1 writes registers 1 and 2; register 2 is the
+    # tank high threshold and 100 is above the safe maximum.
+    frame = _frame(0x10, _write_multiple_registers(1, [50, 100]))
+    titles = [a.title for a in _evaluate(frame) if a.rule_id == "ICS-003"]
+    assert "Dangerous setpoint: tank high threshold" in titles
+
+
+def test_write_multiple_registers_safe_values_not_flagged_as_setpoint():
+    frame = _frame(0x10, _write_multiple_registers(2, [90]))
+    assert not [a for a in _evaluate(frame) if a.rule_id == "ICS-003"]
+
+
+def test_write_multiple_registers_does_not_use_quantity_as_value():
+    # One register written with the safe value 50. The quantity field is 1,
+    # which must not be mistaken for the written value.
+    frame = _frame(0x10, _write_multiple_registers(3, [50]))
+    assert not [a for a in _evaluate(frame) if a.rule_id == "ICS-003"]
+
+
+def test_write_multiple_coils_covering_estop_is_flagged():
+    # FC 0x0F starting at coil 2 writes coils 2, 3 and 4; coil 3 is the e-stop.
+    frame = _frame(0x0F, _write_multiple_coils(2, [True, False, True]))
+    assert "ICS-004" in [a.rule_id for a in _evaluate(frame)]
+
+
+def test_write_multiple_coils_not_covering_estop_not_flagged():
+    frame = _frame(0x0F, _write_multiple_coils(4, [True, True]))
+    assert "ICS-004" not in [a.rule_id for a in _evaluate(frame)]
+
+
+def test_hmi_write_multiple_coils_covering_estop_not_flagged():
+    frame = _frame(0x0F, _write_multiple_coils(3, [True]))
+    assert "ICS-004" not in [a.rule_id for a in _evaluate(frame, src_ip="10.0.10.50")]
