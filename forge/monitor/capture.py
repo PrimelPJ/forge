@@ -53,6 +53,8 @@ class Transaction:
     is_read: bool
     address: int | None = None
     value: int | None = None
+    quantity: int | None = None  # items written by FC 0x0F / 0x10
+    values: list[int] = field(default_factory=list)  # register values for FC 0x10
     time: float = field(default_factory=time.time)
 
 
@@ -93,6 +95,20 @@ class TrafficMonitor:
         if len(frame.data) >= 4:
             value = int.from_bytes(frame.data[2:4], "big")
 
+        # Write multiple coils / registers carry a quantity where a single
+        # write carries its value, followed by a byte count and the payload.
+        quantity = None
+        values: list[int] = []
+        if frame.function_code in (FC.WRITE_MULTIPLE_COILS, FC.WRITE_MULTIPLE_REGISTERS):
+            quantity = value
+            value = None
+            if frame.function_code == FC.WRITE_MULTIPLE_REGISTERS and quantity is not None:
+                payload = frame.data[5:]
+                count = min(quantity, len(payload) // 2)
+                values = [
+                    int.from_bytes(payload[2 * i : 2 * i + 2], "big") for i in range(count)
+                ]
+
         tx = Transaction(
             src_ip=src_ip,
             src_port=src_port,
@@ -102,6 +118,8 @@ class TrafficMonitor:
             is_read=frame.is_read,
             address=address,
             value=value,
+            quantity=quantity,
+            values=values,
             time=now,
         )
         self.transactions.append(tx)

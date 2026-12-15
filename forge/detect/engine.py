@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from forge.events import Alert
@@ -47,6 +48,7 @@ SCAN_THRESHOLD = 5    # unique unit IDs in 10 seconds = recon
 COIL_BRUTE_THRESHOLD = 8  # coil writes in 5 seconds = brute force (T0806)
 
 # Modbus register addresses for setpoint rules
+ADDR_ESTOP_COIL = 3
 ADDR_TANK_HIGH_SETPOINT = 2
 ADDR_TANK_LOW_SETPOINT = 3
 ADDR_PUMP_SPEED_SETPOINT = 4
@@ -127,6 +129,16 @@ class DetectionEngine:
 
     def _rule_dangerous_setpoint(self, tx: Transaction) -> list[Alert]:
         """Write that pushes a setpoint outside safe operating range."""
+        if tx.function_code == 0x10 and tx.address is not None:
+            # Write multiple registers: check each register as if it had been
+            # written on its own with function code 0x06.
+            alerts: list[Alert] = []
+            for offset, reg_value in enumerate(tx.values):
+                single = replace(
+                    tx, function_code=0x06, address=tx.address + offset, value=reg_value
+                )
+                alerts.extend(self._rule_dangerous_setpoint(single))
+            return alerts
         if not tx.is_write or tx.address is None or tx.value is None:
             return []
         if tx.function_code == 0x06:  # write single register
@@ -248,17 +260,25 @@ class DetectionEngine:
         """Emergency stop coil toggled by non-HMI source."""
         if not tx.is_write:
             return []
-        if tx.function_code == 0x05 and tx.address == 3:
-            if tx.src_ip != self.hmi_ip:
-                return [Alert(
-                    rule_id="ICS-004",
-                    title="Emergency stop manipulation",
-                    severity="critical",
-                    src_ip=tx.src_ip,
-                    detail="E-stop coil written by unauthorized source",
-                    mitre_id="T0816",
-                    mitre_tactic="Inhibit Response Function",
-                )]
+        if tx.src_ip == self.hmi_ip or tx.address is None:
+            return []
+        writes_estop = (
+            tx.function_code == 0x05 and tx.address == ADDR_ESTOP_COIL
+        ) or (
+            tx.function_code == 0x0F
+            and tx.quantity is not None
+            and tx.address <= ADDR_ESTOP_COIL < tx.address + tx.quantity
+        )
+        if writes_estop:
+            return [Alert(
+                rule_id="ICS-004",
+                title="Emergency stop manipulation",
+                severity="critical",
+                src_ip=tx.src_ip,
+                detail="E-stop coil written by unauthorized source",
+                mitre_id="T0816",
+                mitre_tactic="Inhibit Response Function",
+            )]
         return []
 
     def _rule_flooding(self, tx: Transaction) -> list[Alert]:
