@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 import uuid
+from collections import deque
 from dataclasses import asdict, dataclass, field
 from typing import Any, Awaitable, Callable
 
@@ -53,16 +54,22 @@ Handler = Callable[[Alert], Awaitable[None]]
 
 
 class EventBus:
+    # Recent alerts kept in memory. A flood can raise an alert per request, so
+    # the history is capped; alert_count still counts every alert raised.
+    MAX_ALERTS = 1_000
+
     def __init__(self) -> None:
         self._queue: asyncio.Queue[Alert] = asyncio.Queue(maxsize=5000)
         self._handlers: list[Handler] = []
-        self.alerts: list[Alert] = []
+        self.alerts: deque[Alert] = deque(maxlen=self.MAX_ALERTS)
+        self.alert_count = 0
 
     def subscribe(self, handler: Handler) -> None:
         self._handlers.append(handler)
 
     def publish(self, alert: Alert) -> None:
         self.alerts.append(alert)
+        self.alert_count += 1
         try:
             self._queue.put_nowait(alert)
         except asyncio.QueueFull:

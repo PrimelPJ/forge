@@ -8,11 +8,15 @@ detection engine.
 from __future__ import annotations
 
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Any
 
 from forge.protocol.modbus import FC, Frame
+
+
+# Keep only the most recent transactions so a flood cannot use up memory.
+MAX_TRANSACTIONS = 10_000
 
 
 @dataclass
@@ -64,7 +68,7 @@ class TrafficMonitor:
     def __init__(self, hmi_ip: str = "127.0.0.1") -> None:
         self.hmi_ip = hmi_ip
         self.assets: dict[str, OTAsset] = {}
-        self.transactions: list[Transaction] = []
+        self.transactions: deque[Transaction] = deque(maxlen=MAX_TRANSACTIONS)
         self._rate: dict[str, list[float]] = defaultdict(list)
 
     def on_frame(self, src_ip: str, src_port: int, frame: Frame) -> Transaction:
