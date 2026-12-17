@@ -30,10 +30,8 @@ if TYPE_CHECKING:
 # Safe operating limits
 SAFE_TANK_HIGH = 95
 SAFE_TANK_LOW = 5
-SAFE_CHLORINE_HIGH = 800  # register value, 8.00 mg/L
-
-SAFE_CHLORINE_LOW = 20   # register value, 0.20 mg/L minimum residual
-SAFE_PUMP_SPEED_MAX = 1750  # RPM, above this indicates runaway condition
+SAFE_CHLORINE_HIGH = 80  # register value, 0-100 maps to 0-10 mg/L, so 8.0 mg/L
+SAFE_CHLORINE_LOW = 2    # register value, 0.2 mg/L minimum residual
 SAFE_PRESSURE_MAX = 120     # PSI, maximum safe line pressure
 SAFE_FLOW_RATE_MAX = 2500   # L/min, above this indicates an unsafe flow condition
 SAFE_VALVE_POSITION_MAX = 100  # percent open, above this is an invalid register write
@@ -51,9 +49,8 @@ COIL_BRUTE_THRESHOLD = 8  # coil writes in 5 seconds = brute force (T0806)
 ADDR_ESTOP_COIL = 3
 ADDR_TANK_HIGH_SETPOINT = 2
 ADDR_TANK_LOW_SETPOINT = 3
-ADDR_PUMP_SPEED_SETPOINT = 4
+ADDR_CHLORINE_SETPOINT = 4  # chlorine_target holding register, see simulator/process.py
 ADDR_PRESSURE_SETPOINT = 5
-ADDR_CHLORINE_SETPOINT = 6
 ADDR_FLOW_RATE_SETPOINT = 7
 ADDR_VALVE_POSITION_SETPOINT = 8
 ADDR_PH_SETPOINT = 9
@@ -162,16 +159,6 @@ class DetectionEngine:
                     mitre_id="T0836",
                     mitre_tactic="Impair Process Control",
                 )]
-            if tx.address == ADDR_PUMP_SPEED_SETPOINT and tx.value > SAFE_PUMP_SPEED_MAX:
-                return [Alert(
-                    rule_id="ICS-003",
-                    title="Dangerous setpoint: pump speed runaway",
-                    severity="high",
-                    src_ip=tx.src_ip,
-                    detail=f"Pump speed setpoint {tx.value} RPM exceeds safe max {SAFE_PUMP_SPEED_MAX} RPM",
-                    mitre_id="T0836",
-                    mitre_tactic="Impair Process Control",
-                )]
             if tx.address == ADDR_PRESSURE_SETPOINT and tx.value > SAFE_PRESSURE_MAX:
                 return [Alert(
                     rule_id="ICS-003",
@@ -188,7 +175,7 @@ class DetectionEngine:
                     title="Dangerous setpoint: chlorine overdose",
                     severity="critical",
                     src_ip=tx.src_ip,
-                    detail=f"Chlorine setpoint {tx.value} exceeds safe max {SAFE_CHLORINE_HIGH} (8.00 mg/L)",
+                    detail=f"Chlorine setpoint {tx.value} exceeds safe max {SAFE_CHLORINE_HIGH} (8.0 mg/L)",
                     mitre_id="T0836",
                     mitre_tactic="Impair Process Control",
                 )]
@@ -198,7 +185,7 @@ class DetectionEngine:
                     title="Dangerous setpoint: chlorine under-dose",
                     severity="high",
                     src_ip=tx.src_ip,
-                    detail=f"Chlorine setpoint {tx.value} below safe minimum {SAFE_CHLORINE_LOW} (0.20 mg/L residual)",
+                    detail=f"Chlorine setpoint {tx.value} below safe minimum {SAFE_CHLORINE_LOW} (0.2 mg/L residual)",
                     mitre_id="T0836",
                     mitre_tactic="Impair Process Control",
                 )]
