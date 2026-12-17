@@ -84,7 +84,7 @@ class Dashboard:
                 "type": "state",
                 "plant": self.plant.snapshot(),
                 "assets": self.monitor.asset_list(),
-                "alert_count": len(self.bus.alerts),
+                "alert_count": self.bus.alert_count,
             })
             await asyncio.sleep(1)
 
