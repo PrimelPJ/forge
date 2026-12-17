@@ -142,3 +142,33 @@ def test_write_multiple_coils_not_covering_estop_not_flagged():
 def test_hmi_write_multiple_coils_covering_estop_not_flagged():
     frame = _frame(0x0F, _write_multiple_coils(3, [True]))
     assert "ICS-004" not in [a.rule_id for a in _evaluate(frame, src_ip="10.0.10.50")]
+
+
+# The PLC keeps its chlorine setpoint in holding register 4, scaled 0-100 for
+# 0-10 mg/L (see the register map in forge/simulator/process.py).
+
+
+def _chlorine_alerts(value: int):
+    monitor = TrafficMonitor(hmi_ip="10.0.10.50")
+    engine = DetectionEngine(monitor, hmi_ip="10.0.10.50")
+    tx = make_tx(is_write=True, is_read=False, function_code=0x06, address=4, value=value)
+    return [a for a in engine.evaluate(tx) if a.rule_id == "ICS-003"]
+
+
+def test_chlorine_overdose_setpoint_flagged():
+    # 100 is 10 mg/L, above the 8 mg/L safe maximum.
+    alerts = _chlorine_alerts(100)
+    assert len(alerts) == 1
+    assert "chlorine overdose" in alerts[0].title
+
+
+def test_chlorine_underdose_setpoint_flagged():
+    # 1 is 0.1 mg/L, below the 0.2 mg/L minimum residual.
+    alerts = _chlorine_alerts(1)
+    assert len(alerts) == 1
+    assert "under-dose" in alerts[0].title
+
+
+def test_normal_chlorine_setpoint_not_flagged():
+    assert _chlorine_alerts(30) == []  # the plant default, 3 mg/L
+    assert _chlorine_alerts(80) == []  # exactly the safe maximum
